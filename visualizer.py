@@ -18,13 +18,13 @@ TRIGGER_VAL = 400
 MIN_ECHO_VAL = 250
 MAX_DIST = 1000.0
 BLANKING_SAMPLES = 10
-HISTORY_LEN = 2000  # Increased to hold more than 45s of data
+HISTORY_LEN = 2000
 WINDOW_SEC = 45.0
 
 # Estimated ADC Sample Rate
 ADC_RATE = 78000.0
 
-# Smoothing factor
+# Smoothing factor (low pass filter factor to make sound less jumpy)
 SMOOTHING_ALPHA = 0.2
 
 # --- AUDIO STATE ---
@@ -51,6 +51,10 @@ history = {
 
 
 def quantize_to_key(freq):
+    """
+    Quantizes a given frequency to the nearest note in the chromatic scale.
+    Uses 12-tone equal temperament tuning with A4 = 440 Hz as the reference.
+    """
     if freq <= 0:
         return 440.0
     n = 12 * np.log2(freq / 440.0) + 69
@@ -70,6 +74,7 @@ def generate_wave(shape, phases):
 def audio_callback(outdata, frames, time_info, status):
     global audio_state
     sr = audio_state["sampling_rate"]
+    # Smooth the volume to prevent clicks and pops
     audio_state["vol"] = 0.9 * audio_state["vol"] + 0.1 * audio_state["target_vol"]
     v = audio_state["vol"]
     root_f = audio_state["freq"]
@@ -83,6 +88,9 @@ def audio_callback(outdata, frames, time_info, status):
 
     mixed_wave = np.zeros(frames)
     active_voices = 0
+
+    # Generate audio for each active voice
+
     for i, mult in enumerate(multipliers):
         if mult == 0:
             continue
@@ -97,28 +105,26 @@ def audio_callback(outdata, frames, time_info, status):
     outdata[:] = (v * mixed_wave).reshape(-1, 1)
 
 
-def main():
-    try:
-        ser = serial.Serial(PORT, BAUD, timeout=1.0)
-    except Exception as e:
-        print(f"Error opening serial port: {e}")
-        return
-
-    start_wall_time = time.time()
-
-    plt.ion()
-    # 1. Real-time Oscilloscope
+def setup_scope_window():
     fig_scope, (ax_in, ax_out) = plt.subplots(2, 1, figsize=(8, 4))
     (line_in,) = ax_in.plot(np.zeros(BURST_SIZE), color="blue")
     (line_out,) = ax_out.plot(np.zeros(BURST_SIZE), color="green")
     (peak_dot,) = ax_out.plot([], [], "ro")
+
     for ax in [ax_in, ax_out]:
         ax.set_ylim(-50, 1100)
         ax.set_xlim(0, BURST_SIZE)
         ax.grid(True, alpha=0.2)
     ax_in.set_title("Real-Time Signal (A0/A1)")
 
-    # 2. Telemetry History Window - FIXED 45s VIEW
+    dist_txt = fig_scope.text(
+        0.5, 0.95, "Distance: --", ha="center", fontsize=14, weight="bold"
+    )
+
+    return fig_scope, ax_in, ax_out, line_in, line_out, peak_dot, dist_txt
+
+
+def setup_history_window():
     fig_hist, (ax_h_time, ax_h_dist, ax_h_freq) = plt.subplots(3, 1, figsize=(8, 8))
     (line_h_time,) = ax_h_time.plot([], [], color="purple")
     (line_h_dist,) = ax_h_dist.plot([], [], color="red")
@@ -131,11 +137,22 @@ def main():
 
     for ax in [ax_h_time, ax_h_dist, ax_h_freq]:
         ax.grid(True, alpha=0.2)
-        ax.set_xlim(0, WINDOW_SEC)  # Fixed 0-45s scale per user request
+        ax.set_xlim(0, WINDOW_SEC)
 
     ax_h_time.set_title(f"Historical Telemetry (Fixed {int(WINDOW_SEC)}s Frame)")
 
-    # 3. Audio Controller
+    return (
+        fig_hist,
+        ax_h_time,
+        ax_h_dist,
+        ax_h_freq,
+        line_h_time,
+        line_h_dist,
+        line_h_freq,
+    )
+
+
+def setup_audio_controller(audio_state):
     fig_audio = plt.figure("Audio Controller", figsize=(8, 4))
     vol_slider = Slider(
         fig_audio.add_axes([0.1, 0.8, 0.4, 0.05]),
@@ -158,8 +175,27 @@ def main():
     radio_harmony.on_clicked(lambda l: audio_state.__setitem__("harmony", l))
     radio_quant.on_clicked(lambda l: audio_state.__setitem__("quantize", l))
 
-    dist_txt = fig_scope.text(
-        0.5, 0.95, "Distance: --", ha="center", fontsize=14, weight="bold"
+    return fig_audio, vol_slider, radio_wave, radio_harmony, radio_quant
+
+
+def main():
+    try:
+        ser = serial.Serial(PORT, BAUD, timeout=1.0)
+    except Exception as e:
+        print(f"Error opening serial port: {e}")
+        return
+
+    start_wall_time = time.time()
+    plt.ion()
+
+    fig_scope, ax_in, ax_out, line_in, line_out, peak_dot, dist_txt = (
+        setup_scope_window()
+    )
+    fig_hist, ax_h_time, ax_h_dist, ax_h_freq, line_h_time, line_h_dist, line_h_freq = (
+        setup_history_window()
+    )
+    fig_audio, vol_slider, radio_wave, radio_harmony, radio_quant = (
+        setup_audio_controller(audio_state)
     )
 
     try:

@@ -14,17 +14,16 @@ void setup() {
 void loop() {
   // Wait for 'G' command from Python
   if (Serial.available() && Serial.read() == 'G') {
-    
     // 1. Fire Transmit Pulse
     digitalWrite(9, HIGH);
-    
+
     // 2. High Speed Burst Sample (Centered at Start)
     for (int i = 0; i < BURST_SIZE; i++) {
-        // Hold pulse HIGH for ~50us (approx first 4 dual-channel samples)
-        if (i == 4) digitalWrite(9, LOW);
-        
-        in_samples[i] = analogRead(inputPin);
-        out_samples[i] = analogRead(outputPin);
+      // Hold pulse HIGH for ~50us (approx first 4 dual-channel samples)
+      if (i == 4) digitalWrite(9, LOW);
+
+      in_samples[i] = analogRead(inputPin);
+      out_samples[i] = analogRead(outputPin);
     }
 
     // 3. Send Binary
